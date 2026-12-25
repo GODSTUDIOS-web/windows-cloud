@@ -1,0 +1,84 @@
+
+name: Virtual Windows PC
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-pc:
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Create Windows User
+        shell: powershell
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          $Password = ConvertTo-SecureString `
+            $env:RDP_PASSWORD -AsPlainText -Force
+
+          New-LocalUser -Name "PCUser" `
+            -Password $Password `
+            -Description "Virtual PC User"
+
+          Add-LocalGroupMember `
+            -Group "Remote Desktop Users" `
+            -Member "PCUser"
+
+      - name: Enable Remote Desktop
+        shell: powershell
+        run: |
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" -Value 0
+
+          Set-ItemProperty `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" `
+            -Name "UserAuthentication" -Value 1
+
+          Enable-NetFirewallRule `
+            -DisplayGroup "Remote Desktop"
+
+      - name: Install Tailscale
+        shell: powershell
+        run: |
+          $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
+
+          Invoke-WebRequest $url -OutFile "$env:TEMP\tailscale.msi"
+
+          Start-Process msiexec.exe `
+            -ArgumentList "/i `"$env:TEMP\tailscale.msi`" /quiet /norestart" `
+            -Wait
+
+          Start-Service Tailscale
+
+      - name: Connect Tailscale
+        shell: powershell
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up `
+            --authkey="$env:TS_AUTHKEY" `
+            --hostname="rafael-virtual-pc"
+
+          Start-Sleep -Seconds 10
+
+          $IP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+
+          echo "TAILSCALE_IP=$IP" >> $env:GITHUB_ENV
+
+          Write-Host "================================"
+          Write-Host "WINDOWS VIRTUAL PC READY"
+          Write-Host "IP: $IP"
+          Write-Host "USER: PCUser"
+          Write-Host "================================"
+
+      - name: Keep Virtual PC Running
+        shell: powershell
+        run: |
+          Write-Host "Virtual PC is running."
+          Write-Host "Connect using Windows App."
+          Write-Host "Tailscale IP: $env:TAILSCALE_IP"
+
+          Start-Sleep -Seconds 20400
